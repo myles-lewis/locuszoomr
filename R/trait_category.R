@@ -50,8 +50,13 @@ trait_category <- function(traits, map) {
   tc
 }
 
-# fetch categories for link_trait(); NA with a message if download fails
+# fetch categories for link_trait(): from the cached GWAS Catalog if it has
+# every trait, else downloaded; NA with a message if download fails
 link_category <- function(traits) {
+  map <- cached_trait_category()
+  if (!is.null(map) && all(traits %in% map$trait)) {
+    return(trait_category(traits, map))
+  }
   map <- try(mem_trait_mappings(), silent = TRUE)
   if (inherits(map, "try-error")) {
     message("GWAS Catalog trait categories unavailable: ",
@@ -60,3 +65,14 @@ link_category <- function(traits) {
   }
   trait_category(traits, map)
 }
+
+# trait-category pairs in the copy saved by download_gwas_catalog(), or NULL
+cached_trait_category <- function() {
+  tryCatch({
+    f <- file.path(gwas_catalog_dir(), "gwas_catalog.rds")
+    if (file.exists(f)) mem_cached_category(f, file.mtime(f))
+  }, error = function(e) NULL)
+}
+
+# mtime in the key so a re-download in the same session is picked up
+mem_cached_category <- memoise(function(f, mtime) readRDS(f)$category)
