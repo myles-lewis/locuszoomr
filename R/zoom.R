@@ -74,6 +74,9 @@
 #'   queried first. Set to `NULL` to disable this feature.
 #' @param align Logical, whether to align the chromosomes in the main Manhattan
 #'   plots and chromosome subplots when comparing 2 GWAS.
+#' @param ld_ref Optional local LD files offered as an LD source in the 'Known
+#'   loci' tab: a TopLD population code such as `"EUR"` for files saved by
+#'   [download_topld()], or a directory path. See [known_loci()].
 #' @returns No return value. Opens an interactive shiny window.
 #' @importFrom plotly plotlyOutput renderPlotly event_data config plotlyProxy
 #' @importFrom plotly plotlyProxyInvoke layout
@@ -110,7 +113,8 @@ zoom <- function(data, ens_db,
                  ld_pop = "EUR",
                  seq_filter = c(1:22, 'X', 'Y'),
                  AnnotationDb = "org.Hs.eg.db",
-                 align = TRUE) {
+                 align = TRUE,
+                 ld_ref = NULL) {
   if (!requireNamespace("shinycssloaders", quietly = TRUE))
     stop("Need shinycssloaders package", call. = FALSE)
   if (!requireNamespace("shinyWidgets", quietly = TRUE))
@@ -425,6 +429,37 @@ zoom <- function(data, ens_db,
       (if (!is.null(gwas_catalog)) {
         tabPanel("GWAS Catalog",
                  fluidRow(column(12, br(), DT::dataTableOutput("catalog_table"))))
+      }),
+      (if (!is.null(gwas_catalog)) {
+        tabPanel("Known loci",
+                 br(),
+                 fluidRow(
+                   column(4, textInput("known_trait", "Catalog trait contains",
+                                       placeholder = "any trait")),
+                   (if (!is.null(gwas_catalog$category)) {
+                     column(4, shiny::selectizeInput(
+                       "known_category", "Catalog trait category",
+                       sort(unique(gwas_catalog$category$category)),
+                       multiple = TRUE,
+                       options = list(placeholder = "any category")))
+                   }),
+                   column(2, shiny::numericInput("known_window", "Window (kb)",
+                                          value = 500, min = 1))),
+                 fluidRow(
+                   column(4, textInput("known_pmid", "PubMed IDs to exclude",
+                                       placeholder = "e.g. 30617256, 35379992")),
+                   (if (nzchar(ld_token) || !is.null(ld_ref)) {
+                     column(2, shiny::selectInput("known_ld", "LD with Catalog SNPs",
+                                           c("None", if (nzchar(ld_token)) "LDlink",
+                                             if (!is.null(ld_ref)) "Local files")))
+                   }),
+                   (if (nzchar(ld_token) || !is.null(ld_ref)) {
+                     column(1, shiny::numericInput("known_r2", "r\u00b2 \u2265",
+                                                   value = 0.6, min = 0, max = 1,
+                                                   step = 0.1))
+                   }),
+                   column(2, br(), actionButton("known_go", "Check peaks"))),
+                 fluidRow(column(12, DT::dataTableOutput("known_table"))))
       }),
       tabPanel(title = uiOutput("extra_tab_nm"), value = "linktab",
                fluidRow(
@@ -1239,6 +1274,69 @@ zoom <- function(data, ens_db,
                     caption = if (!is.null(gwas_catalog$date))
                       paste("GWAS Catalog associations added up to", gwas_catalog$date)) %>%
         DT::formatSignif(fcols, digits = 3)
+    })
+    
+    # Known loci tab: peaks checked against the local GWAS Catalog
+    known <- shiny::eventReactive(input$known_go, {
+      tr <- trimws(input$known_trait)
+      pmid <- strsplit(trimws(input$known_pmid), "[^0-9]+")[[1]]
+      ld <- if (is.null(input$known_ld)) "None" else input$known_ld
+      req(input$known_window, ld == "None" || shiny::isTruthy(input$known_r2))
+      if (ld == "LDlink") {
+        showNotification("LDlink takes several seconds per peak",
+                         id = "known_wait", duration = NULL)
+        on.exit(removeNotification("known_wait"))
+      }
+      res <- try(known_loci(data, gwas_catalog, genome = unname(genome(edb)[1]),
+                            window = input$known_window * 1e3,
+                            trait = if (nzchar(tr)) tr,
+                            category = input$known_category,
+                            exclude_pmid = pmid[nzchar(pmid)],
+                            ld_token = if (ld == "LDlink") ld_token,
+                            pop = ld_pop, r2 = input$known_r2,
+                            ld_ref = if (ld == "Local files") ld_ref,
+                            chrom = chrom[1], pos = pos[1], p = p[1],
+                            labs = labs[1],
+                            p_cutoff = if (is.null(pcutoff)) 5e-08 else pcutoff),
+                        silent = TRUE)
+      if (inherits(res, "try-error")) {
+        showNotification(attr(res, "condition")$message, type = "error")
+        return(NULL)
+      }
+      res
+    })
+    
+    output$known_table <- DT::renderDataTable({
+      tab <- known()
+      req(tab)
+      tab$nearest_pmid <- pubmed_links(as.character(tab$nearest_pmid))
+      cap <- paste0(sum(tab$known), " of ", nrow(tab),
+                    " peaks have a Catalog association in the window")
+      if (!is.null(tab$known_ld)) {
+        cap <- paste0(cap, "; ", sum(tab$known_ld, na.rm = TRUE),
+                      " are in LD with one (", sum(is.na(tab$known_ld)),
+                      " without LD)")
+      }
+      lab <- c(known = "Known", n_assoc = "Catalog hits",
+               nearest_snp = "Nearest Catalog SNP", nearest_trait = "Trait",
+               distance = "Distance (bp)", nearest_p = "Catalog P",
+               nearest_pmid = "PMID", known_ld = "Known by LD",
+               n_assoc_ld = "Hits in LD", ld_snp = "Catalog SNP in LD",
+               ld_trait = "Trait (LD)", ld_r2 = "r\u00b2")
+      i <- match(names(lab), colnames(tab), nomatch = 0)
+      colnames(tab)[i] <- lab[i > 0]
+      DT::datatable(tab, rownames = FALSE, selection = "single",
+                    escape = setdiff(colnames(tab), "PMID"),
+                    caption = paste0(cap, ". Click a row to view it.")) %>%
+        DT::formatSignif(c(p[1], "Catalog P"), digits = 3)
+    })
+    
+    # clicking a peak shows its locus
+    observeEvent(input$known_table_rows_selected, {
+      pk <- known()[input$known_table_rows_selected, ]
+      coords$chr <- pk[, chrom[1]]
+      coords$xrange <- pmax(pk[, pos[1]] + c(-5e5, 5e5), 0)
+      shiny::updateTabsetPanel(session, "topTabs", selected = "Plot")
     })
     
     # control extra table tab title
