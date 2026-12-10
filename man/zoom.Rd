@@ -28,7 +28,8 @@ zoom(
   ld_pop = "EUR",
   seq_filter = c(1:22, "X", "Y"),
   AnnotationDb = "org.Hs.eg.db",
-  align = TRUE
+  align = TRUE,
+  ld_ref = NULL
 )
 }
 \arguments{
@@ -112,6 +113,10 @@ queried first. Set to \code{NULL} to disable this feature.}
 
 \item{align}{Logical, whether to align the chromosomes in the main Manhattan
 plots and chromosome subplots when comparing 2 GWAS.}
+
+\item{ld_ref}{Optional local LD files offered as an LD source in the 'Known
+loci' tab: a TopLD population code such as \code{"EUR"} for files saved by
+\code{\link[=download_topld]{download_topld()}}, or a directory path. See \code{\link[=known_loci]{known_loci()}}.}
 }
 \value{
 No return value. Opens an interactive shiny window.
