@@ -2,6 +2,7 @@
 
 S3method(summary,locus)
 export(download_gwas_catalog)
+export(download_topld)
 export(eqtl_plot)
 export(genetrack_ly)
 export(genetracks)
