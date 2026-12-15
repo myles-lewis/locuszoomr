@@ -185,6 +185,8 @@ expandGenes <- function(TX, fullnames) {
     out <- fullnames[genelist]
   }
   bad <- is.na(out) | out == "NULL" | out == ""
+  # paste0() would return "<br>" for a window with no genes
+  if (length(out) == 0) return(character(0))
   out <- paste0("<br>", out)
   out[bad] <- ""
   out
